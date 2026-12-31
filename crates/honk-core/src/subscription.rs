@@ -8,7 +8,9 @@ use honk_config::diagnostic::{
     finish_attempt, report_detailed_diagnostics,
 };
 use honk_config::error::{DetailedConfigError, ErrorCategory};
-use honk_config::node::{DraftError, Node, NodeDraft, OutboundConfig};
+use honk_config::node::{
+    DraftError, Node, NodeDraft, OutboundConfig, ShadowsocksConfig, is_supported_obfs_plugin,
+};
 use honk_config::options::base64_decode_flexible;
 use honk_config::subscription::Subscription;
 use honk_config::types::{NodeProtocol, SubscriptionType};
@@ -251,6 +253,23 @@ impl IndexedOutcome {
 
 const MAX_SUBSCRIPTION_DIAGNOSTICS: usize = 128;
 
+/// Share links carry a plugin through to this shared pass; only simple-obfs has
+/// a client in honk, and options alone name no plugin.
+fn names_unsupported_plugin(config: &ShadowsocksConfig) -> bool {
+    match config
+        .plugin
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(plugin) => !is_supported_obfs_plugin(plugin),
+        None => config
+            .plugin_opts
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty()),
+    }
+}
+
 struct AdmissionOwner<'a> {
     source: honk_config::diagnostic::SourceRef,
     diagnostics: &'a mut Vec<DetailedDiagnostic>,
@@ -284,16 +303,7 @@ impl<'a> AdmissionOwner<'a> {
         } = outcome;
         match kind {
             IndexedOutcomeKind::Node(node) => {
-                if node.shadowsocks().is_some_and(|config| {
-                    config
-                        .plugin
-                        .as_deref()
-                        .is_some_and(|value| !value.trim().is_empty())
-                        || config
-                            .plugin_opts
-                            .as_deref()
-                            .is_some_and(|value| !value.trim().is_empty())
-                }) {
+                if node.shadowsocks().is_some_and(names_unsupported_plugin) {
                     self.emit_indexed(
                         "unsupported-subscription-entry",
                         Severity::Warning,

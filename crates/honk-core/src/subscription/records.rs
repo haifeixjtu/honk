@@ -7,7 +7,9 @@ use super::Node;
 use super::clash::{fields as scalars, options::vless_packet_options};
 use super::{AdmissionError, AdmissionField as At, finish_import, physical_draft, requires_tls};
 use super::{IndexedOutcome, QUIC_DISABLE_MTU_KEYS};
-use honk_config::node::{NodeDraft, OutboundConfig, StreamTransportOptions, VlessUdpEncoding};
+use honk_config::node::{
+    NodeDraft, OutboundConfig, StreamTransportOptions, VlessUdpEncoding, is_supported_obfs_plugin,
+};
 use honk_config::options::vocab::{packet_network, stream_transport, vmess_cipher};
 use honk_config::types::NodeProtocol;
 
@@ -188,7 +190,12 @@ fn normalize_protocol(
                 take_credential_alias(&mut options, &["password"])?.or_else(|| positional(1));
             c.encryption = Some(required(cipher)?);
             c.password = Some(required(password)?);
-            if take_any_active(&mut options, &["plugin", "plugin-opts", "plugin_opts"]) {
+            let plugin = take_option(&mut options, &["plugin"]);
+            let plugin_opts = take_option(&mut options, &["plugin-opts", "plugin_opts"]);
+            if plugin.as_deref().is_some_and(is_supported_obfs_plugin) {
+                c.plugin = plugin;
+                c.plugin_opts = plugin_opts;
+            } else if plugin.is_some() || plugin_opts.is_some() {
                 return Err("Shadowsocks plugins are unsupported");
             }
             if let Some(v) = take_raw(&mut options, &["obfs"])

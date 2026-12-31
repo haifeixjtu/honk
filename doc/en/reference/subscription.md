@@ -251,7 +251,7 @@ socks5://user:password@127.0.0.1:1080#local
 vless://00000000-0000-4000-8000-000000000000@example.com:443?security=tls#edge
 ```
 
-Blank lines, comments, and Shadowrocket `REMARKS=` / `STATUS=` metadata lines are ignored and produce no node warning. Every remaining line is parsed by `Node::from_share_link`. Unsupported or malformed lines are skipped with a warning. Share links with a non-empty proxy plugin are also skipped because honk does not execute plugins. The body is rejected when it contains no supported node URI, including metadata-only bodies. See the [node reference](./nodes.md) for canonical share-link fields and protocols.
+Blank lines, comments, and Shadowrocket `REMARKS=` / `STATUS=` metadata lines are ignored and produce no node warning. Every remaining line is parsed by `Node::from_share_link`. Unsupported or malformed lines are skipped with a warning, including a link that names an unsupported proxy plugin. An `ss://` link whose plugin is `obfs-local`, `simple-obfs` or `obfs` loads and applies its options; see [Share-link schemes](./nodes.md#share-link-schemes). The body is rejected when it contains no supported node URI, including metadata-only bodies. See the [node reference](./nodes.md) for canonical share-link fields and protocols.
 
 `ech=<domain>` stores the [HTTPS record owner](./nodes.md#tls-fingerprint-and-ech) in lowercase as `ech_query_server_name`. Different owners have distinct node IDs. Only dialing checks `dns.ech_upstream`, not import. Non-TLS links with active ECH settings are rejected per entry, as are plaintext streams and REALITY nodes with explicit query names.
 
@@ -269,7 +269,7 @@ A static list takes precedence over `query-server-name`. Otherwise `ech-opts.que
 
 A full profile or provider payload must contain a top-level `proxies` sequence. Entries without a supported `type`, server address, valid nonzero port, or required credentials are skipped. Ports may be integers or numeric strings. JSON is decoded natively, including UTF-16 surrogate-pair escapes in display names.
 
-Accepted `type` values are `socks5`, `ss`/`shadowsocks`, `trojan`, `vmess`, `vless`, `hysteria2`/`hysteria`, `tuic`, `juicity`, `anytls`, and `wireguard`. Unrelated client metadata is ignored; unsupported wire transports, proxy plugins, and contradictory security settings are not silently reinterpreted.
+Accepted `type` values are `socks5`, `ss`/`shadowsocks`, `trojan`, `vmess`, `vless`, `hysteria2`/`hysteria`, `tuic`, `juicity`, `anytls`, and `wireguard`. Unrelated client metadata is ignored; unsupported wire transports, plugins other than simple-obfs, and contradictory security settings are not silently reinterpreted.
 
 #### Common proxy fields
 
@@ -280,7 +280,7 @@ Accepted `type` values are `socks5`, `ss`/`shadowsocks`, `trojan`, `vmess`, `vle
 | `username` | `username` | Optional string. |
 | `password` | `password` | Optional string; VLESS applies the precedence below. |
 | `cipher` | `encryption` | Optional string; VLESS applies the precedence below. |
-| `plugin`, `plugin-opts`, `plugin_opts` | — | Unsupported. An entry with any non-empty value is skipped before node publication. Mapping-valued options are rejected too. |
+| `plugin`, `plugin-opts`, `plugin_opts` | `plugin`, `plugin_opts` | `obfs-local`, `simple-obfs` and `obfs` import as simple-obfs: `plugin` is kept as written, and a `plugin-opts` mapping becomes its `key=value` pairs joined by `;` (`mode=tls;host=cdn.example`). Any other plugin name, or options without a plugin, skip the entry before node publication. |
 | `network` | `transport` or packet capability | Trojan/VMess/VLESS use a stream transport (`tcp`, `ws`, `grpc`, or `xhttp`); AnyTLS uses packet capability. |
 | `tls` | `tls` | Optional boolean. Trojan, AnyTLS, Hysteria2, TUIC, and Juicity default to TLS and reject explicit disabling. |
 | `servername`, `server-name`, `sni` | `sni` | Empty or whitespace-only names are absent; nonempty aliases must agree byte for byte. |
@@ -415,7 +415,7 @@ For Hysteria2, TUIC and Juicity, specify at most one boolean: `disable_path_mtu_
 `tls.ech.enabled: true` requires enabled TLS. Supply one `ECH CONFIGS` PEM block in `config` as a string or an array of lines. Omit `config` or leave it blank for discovery.
 A static list takes precedence over `query_server_name`. Otherwise `tls.ech.query_server_name` follows the same rules as `ech=<domain>`. Empty PEM blocks, headers, multiple blocks, trailing data, active `config_path`, unknown active options and invalid names reject only that entry.
 
-SIP008 and sing-box bodies may be JSON or the equivalent YAML. SIP008 `{"servers":[...]}` wrappers and bare server arrays import Shadowsocks `server`, `server_port`, `method`, `password`, and `remarks`. A wrapper `version` must be the integer `1` or `2`. Empty plugin fields are harmless. Active plugins remain unsupported.
+SIP008 and sing-box bodies may be JSON or the equivalent YAML. SIP008 `{"servers":[...]}` wrappers and bare server arrays import Shadowsocks `server`, `server_port`, `method`, `password`, and `remarks`. A wrapper `version` must be the integer `1` or `2`. Empty plugin fields are harmless. In both dialects a `plugin` of `obfs-local`, `simple-obfs` or `obfs` imports with its `plugin_opts`, which are applied to the Shadowsocks dial; any other plugin name skips the entry.
 
 sing-box profiles import supported entries from `outbounds`:
 
@@ -464,7 +464,7 @@ AnyTLS record `network` occurrences are packet claims, not stream claims. Every 
 
 VLESS record `packet-encoding`/`packet_encoding`/`packetencoding` values `none` or empty select native UDP. `xudp` selects Single XUDP. Repeated aliases must agree, including explicit empty assignments. `udp`/`udp-relay` controls packet permission separately. With neither a packet encoding nor `udp: true`, a record remains UDP-disabled. `udp: true` without an encoding selects Single XUDP. Active record `mux` and UoT declarations remain unsupported rather than being reinterpreted.
 
-Supported records map credentials, TLS/SNI, WebSocket/gRPC, REALITY, and implemented protocol options to the same node model. Quantumult X `obfs=wss` uses `obfs-host` for both WebSocket Host and the default TLS SNI. An explicit TLS hostname wins. SSR, unsupported plugins/obfuscation, and unsupported transports are skipped rather than imported as another protocol.
+Supported records map credentials, TLS/SNI, WebSocket/gRPC, REALITY, and implemented protocol options to the same node model. Quantumult X `obfs=wss` uses `obfs-host` for both WebSocket Host and the default TLS SNI. An explicit TLS hostname wins. SSR, plugins other than simple-obfs, unsupported obfuscation, and unsupported transports are skipped rather than imported as another protocol. A Shadowsocks record's `plugin`/`plugin-opts` follow the same simple-obfs names as share links.
 
 Surge `server-cert-fingerprint-sha256` maps to honk's leaf-certificate pin: both replace standard X.509 verification. Independent `server-cert-verify-name`, client certificates, `sni=off`, and Shadow TLS are not representable and are rejected rather than discarded ([Surge TLS reference](https://manual.nssurge.com/policies/tls.html)).
 

@@ -1,0 +1,6 @@
+Changed
+
+- Shadowsocks nodes run the client side of the SIP003 `obfs-local` (simple-obfs) plugin for both `obfs=http` and `obfs=tls`. The plugin name accepts `obfs-local`, `simple-obfs` or `obfs`; options may follow the name inline in `plugin` or arrive in a separate `plugin_opts`. `obfs=`/`mode=` select the mode, `obfs-host=`/`host=` default to the node's server address, and `obfs-uri=`/`uri=` default to `/` with `http` only.
+- An unsupported plugin name, an unsupported option or a malformed value now fails configuration validation. Earlier versions kept the plugin as metadata and dialed the server as plain Shadowsocks, so a node naming another plugin such as `v2ray-plugin` stops loading until that plugin is removed.
+- Obfs wraps the Shadowsocks TCP dial only. UDP forwarding stays native Shadowsocks UDP and gains no obfuscation. A node that sets a plugin derives its ID from the canonical options, so the inline and split spellings of one option set share one ID, while a node without a plugin keeps its previous ID.
+- Subscription import keeps those nodes: Clash `plugin`/`plugin-opts`, SIP008 and sing-box `plugin`/`plugin_opts`, client records, and `ss://` links all import an `obfs-local`, `simple-obfs` or `obfs` node with its options, and an entry naming any other plugin is still skipped.

@@ -1300,6 +1300,79 @@ fn clash_hysteria2_ports_only_and_ports_with_mport_preserve_identity_and_reuse()
 }
 
 #[test]
+fn clash_imports_obfs_plugins_and_still_skips_other_plugins() {
+    use honk_config::node::ObfsMode;
+
+    let body = r#"proxies:
+  - name: obfs-mapping
+    type: ss
+    server: obfs.example
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret
+    plugin: obfs
+    plugin-opts:
+      mode: tls
+      host: mask.example
+  - name: obfs-inline
+    type: ss
+    server: inline.example
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret
+    plugin: obfs-local
+    plugin-opts: obfs=http;obfs-host=cdn.example
+  - name: other-plugin
+    type: ss
+    server: other.example
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret
+    plugin: v2ray-plugin
+    plugin-opts:
+      mode: websocket
+  - name: plugin-on-trojan
+    type: trojan
+    server: trojan.example
+    port: 443
+    password: secret
+    plugin: obfs-local
+  - name: plain
+    type: socks5
+    server: 127.0.0.1
+    port: 1080
+"#;
+    let nodes = parse_clash_subscription(body, None).unwrap();
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["obfs-mapping", "obfs-inline", "plain"]
+    );
+
+    let mapping = nodes[0].shadowsocks().unwrap();
+    assert_eq!(mapping.plugin.as_deref(), Some("obfs"));
+    assert_eq!(
+        mapping.plugin_opts.as_deref(),
+        Some("mode=tls;host=mask.example")
+    );
+    let options = mapping.obfs_options().unwrap().unwrap();
+    assert_eq!(options.mode, ObfsMode::Tls);
+    assert_eq!(options.host.as_deref(), Some("mask.example"));
+
+    let inline = nodes[1].shadowsocks().unwrap();
+    assert_eq!(inline.plugin.as_deref(), Some("obfs-local"));
+    assert_eq!(
+        inline.plugin_opts.as_deref(),
+        Some("obfs=http;obfs-host=cdn.example")
+    );
+    let options = inline.obfs_options().unwrap().unwrap();
+    assert_eq!(options.mode, ObfsMode::Http);
+    assert_eq!(options.host.as_deref(), Some("cdn.example"));
+}
+
+#[test]
 fn quic_pmtud_clash_aliases_and_scope() {
     let body = r#"proxies:
   - {type: hysteria2, server: a.test, port: 443, disable-path-mtu-discovery: true}

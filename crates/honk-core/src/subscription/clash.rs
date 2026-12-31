@@ -5,7 +5,7 @@ pub(super) mod options;
 pub(super) mod wireguard;
 mod xhttp;
 
-use honk_config::node::{Node, OutboundConfig};
+use honk_config::node::{Node, OutboundConfig, is_supported_obfs_plugin};
 use honk_config::options::vocab::{optional_flow, packet_network, xhttp_stream_transport};
 use honk_config::types::NodeProtocol;
 use serde_yaml::{Mapping, Value};
@@ -97,6 +97,46 @@ fn protocol_from_name(proxy_type: &str) -> Result<NodeProtocol, &'static str> {
     }
 }
 
+/// The plugin an entry names; every plugin other than simple-obfs is rejected.
+fn plugin_name(mapping: &Mapping) -> Result<Option<String>, &'static str> {
+    let plugin = yaml_text_alias(mapping, &["plugin"])?.filter(|value| !value.trim().is_empty());
+    if plugin
+        .as_deref()
+        .is_some_and(|name| !is_supported_obfs_plugin(name))
+        || (plugin.is_none() && has_active(mapping, &["plugin-opts", "plugin_opts"]))
+    {
+        return Err("proxy plugins are unsupported");
+    }
+    Ok(plugin)
+}
+
+/// Clash spells simple-obfs options as a mapping; SIP003 spells them as one string.
+fn plugin_options(mapping: &Mapping) -> Result<Option<String>, &'static str> {
+    match yaml_value(mapping, "plugin-opts").or_else(|| yaml_value(mapping, "plugin_opts")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Mapping(options)) => {
+            let mut joined = String::new();
+            for (key, value) in options {
+                let Some(value) = yaml_text(value)? else {
+                    continue;
+                };
+                let key = key
+                    .as_str()
+                    .ok_or("plugin option name must be a string")?
+                    .trim();
+                if !joined.is_empty() {
+                    joined.push(';');
+                }
+                joined.push_str(key);
+                joined.push('=');
+                joined.push_str(value.trim());
+            }
+            Ok((!joined.is_empty()).then_some(joined))
+        }
+        Some(value) => Ok(yaml_text(value)?.filter(|value| !value.trim().is_empty())),
+    }
+}
+
 fn validate_source(mapping: &Mapping) -> Result<ProxySource, &'static str> {
     let proxy_type = yaml_text_alias(mapping, &["type"])?.ok_or("proxy type is missing")?;
     let protocol = protocol_from_name(&proxy_type)?;
@@ -107,12 +147,9 @@ fn validate_source(mapping: &Mapping) -> Result<ProxySource, &'static str> {
         return Err("XHTTP options require a stream protocol");
     }
 
-    reject_active_unless(
-        mapping,
-        &["plugin", "plugin-opts", "plugin_opts"],
-        false,
-        "proxy plugins are unsupported",
-    )?;
+    if plugin_name(mapping)?.is_some() && protocol != NodeProtocol::SS {
+        return Err("proxy plugins are unsupported");
+    }
     if !protocol.capabilities().tls
         && has_active_for_key(
             mapping,
@@ -272,6 +309,8 @@ fn apply_protocol(mapping: &Mapping, node: &mut Node) -> Result<(), &'static str
         OutboundConfig::Shadowsocks(config) => {
             config.password = password;
             config.encryption = cipher;
+            config.plugin = plugin_name(mapping)?;
+            config.plugin_opts = plugin_options(mapping)?;
         }
         OutboundConfig::Socks5(config) => {
             config.username = username;

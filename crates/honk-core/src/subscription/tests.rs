@@ -306,7 +306,7 @@ fn test_parse_subscription_keeps_valid_sibling_after_intrinsic_rejection() {
 }
 
 #[test]
-fn test_parse_subscription_skips_proxy_plugins() {
+fn test_parse_subscription_imports_obfs_and_skips_other_plugins() {
     let clash = Subscription {
         sub_type: SubscriptionType::Clash,
         ..Default::default()
@@ -324,6 +324,13 @@ fn test_parse_subscription_skips_proxy_plugins() {
     plugin-opts:
       mode: http
       host: mask.example
+  - name: other-plugin
+    type: ss
+    server: other.example
+    port: 8388
+    cipher: aes-128-gcm
+    password: secret
+    plugin: v2ray-plugin
   - name: plain
     type: socks5
     server: 127.0.0.1
@@ -331,8 +338,19 @@ fn test_parse_subscription_skips_proxy_plugins() {
 "#,
     )
     .unwrap();
-    assert_eq!(clash_nodes.len(), 1);
-    assert_eq!(clash_nodes[0].name, "plain");
+    assert_eq!(
+        clash_nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["obfs", "plain"]
+    );
+    let obfs = clash_nodes[0].shadowsocks().unwrap();
+    assert_eq!(obfs.plugin.as_deref(), Some("obfs"));
+    assert_eq!(
+        obfs.plugin_opts.as_deref(),
+        Some("mode=http;host=mask.example")
+    );
 
     let simple = Subscription {
         sub_type: SubscriptionType::Simple,
@@ -342,12 +360,18 @@ fn test_parse_subscription_skips_proxy_plugins() {
         &simple,
         concat!(
             "ss://YWVzLTI1Ni1nY206cGFzcw@1.2.3.4:8388?plugin=obfs-local%3Bobfs%3Dhttp#obfs\n",
+            "ss://YWVzLTI1Ni1nY206cGFzcw@1.2.3.4:8388?plugin=v2ray-plugin%3Btls#other\n",
             "socks5://127.0.0.1:1080#plain"
         ),
     )
     .unwrap();
-    assert_eq!(simple_nodes.len(), 1);
-    assert_eq!(simple_nodes[0].name, "plain");
+    assert_eq!(
+        simple_nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["obfs", "plain"]
+    );
 }
 
 #[test]

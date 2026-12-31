@@ -706,3 +706,41 @@ tuic=bad.example:445,uuid={uuid},password=p,disable_mtu_discovery=x,disable_mtu_
         Some("disablePathMTUDiscovery=")
     );
 }
+
+#[test]
+fn shadowsocks_records_import_obfs_plugins_and_skip_other_plugins() {
+    use honk_config::node::ObfsMode;
+
+    let records = r#"named=ss,ss.example,8388,method=aes-256-gcm,password=pwd,plugin=obfs-local,plugin-opts=obfs=http;obfs-host=cdn.example
+ss=qx.example:8388,method=aes-256-gcm,password=pwd,plugin=obfs,plugin-opts=mode=tls;host=mask.example,tag=qx
+other=ss,other.example,8388,method=aes-256-gcm,password=pwd,plugin=v2ray-plugin
+trojan=example.com:443,password=survivor,tag=survivor"#;
+    let nodes = parse_records_subscription(records, None).unwrap();
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|node| node.name.as_str())
+            .collect::<Vec<_>>(),
+        ["named", "qx", "survivor"]
+    );
+
+    let named = nodes[0].shadowsocks().unwrap();
+    assert_eq!(named.plugin.as_deref(), Some("obfs-local"));
+    assert_eq!(
+        named.plugin_opts.as_deref(),
+        Some("obfs=http;obfs-host=cdn.example")
+    );
+    let options = named.obfs_options().unwrap().unwrap();
+    assert_eq!(options.mode, ObfsMode::Http);
+    assert_eq!(options.host.as_deref(), Some("cdn.example"));
+
+    let qx = nodes[1].shadowsocks().unwrap();
+    assert_eq!(qx.plugin.as_deref(), Some("obfs"));
+    assert_eq!(
+        qx.plugin_opts.as_deref(),
+        Some("mode=tls;host=mask.example")
+    );
+    let options = qx.obfs_options().unwrap().unwrap();
+    assert_eq!(options.mode, ObfsMode::Tls);
+    assert_eq!(options.host.as_deref(), Some("mask.example"));
+}

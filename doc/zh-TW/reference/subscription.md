@@ -258,7 +258,7 @@ socks5://user:password@127.0.0.1:1080#local
 vless://00000000-0000-4000-8000-000000000000@example.com:443?security=tls#edge
 ```
 
-空行、註釋和 Shadowrocket 的 `REMARKS=`、`STATUS=` 中繼資料行，honk 會忽略，也不產生節點 warning。其餘每行交給 `Node::from_share_link` 解析；不支援或格式錯誤的行會略過並記 warning。honk 不執行代理外掛，所以帶非空外掛值的分享連結也略過。正文裡沒有一個受支援的節點 URI 時，包括只有中繼資料的正文，honk 拒絕整個正文。標準的分享連結欄位和協定見[節點參考](./nodes.md)。
+空行、註釋和 Shadowrocket 的 `REMARKS=`、`STATUS=` 中繼資料行，honk 會忽略，也不產生節點 warning。其餘每行交給 `Node::from_share_link` 解析；不支援或格式錯誤的行會略過並記 warning，包括寫明不受支援的代理外掛的連結。外掛為 `obfs-local`、`simple-obfs` 或 `obfs` 的 `ss://` 連結會照常匯入並套用其選項，見[分享連結 scheme](./nodes.md#分享連結-scheme)。正文裡沒有一個受支援的節點 URI 時，包括只有中繼資料的正文，honk 拒絕整個正文。標準的分享連結欄位和協定見[節點參考](./nodes.md)。
 
 `ech=<domain>` 會將 [HTTPS 記錄查詢名稱](./nodes.md#tls-指紋與-ech) 轉為小寫並寫入 `ech_query_server_name`。查詢名稱不同的節點會保留不同 ID。只有撥號時才檢查 `dns.ech_upstream`，匯入時不檢查。非 TLS 分享連結啟用 ECH，或明文串流、REALITY 節點明確指定查詢名稱時，只拒絕該項目。
 
@@ -276,7 +276,7 @@ Hysteria2、TUIC 和 Juicity 接受 `disable-mtu-discovery`、`disable_mtu_disco
 
 完整設定或 provider 正文必須包含頂層 `proxies` 序列。缺少受支援的 `type`、伺服器位址、有效非零埠或必需憑據的條目，honk 會略過。埠可以是整數，也可以是數字字串。JSON 用原生解碼，支援顯示名稱裡的 UTF-16 代理對跳脫。
 
-可接受的 `type` 有 `socks5`、`ss`/`shadowsocks`、`trojan`、`vmess`、`vless`、`hysteria2`/`hysteria`、`tuic`、`juicity`、`anytls` 和 `wireguard`。無關的用戶端中繼資料，honk 會忽略；不支援的傳輸方式、代理外掛，以及相互矛盾的安全設定，也不會被悄悄替換。
+可接受的 `type` 有 `socks5`、`ss`/`shadowsocks`、`trojan`、`vmess`、`vless`、`hysteria2`/`hysteria`、`tuic`、`juicity`、`anytls` 和 `wireguard`。無關的用戶端中繼資料，honk 會忽略；不支援的傳輸方式、simple-obfs 以外的代理外掛，以及相互矛盾的安全設定，也不會被悄悄替換。
 
 #### 通用代理欄位
 
@@ -287,7 +287,7 @@ Hysteria2、TUIC 和 Juicity 接受 `disable-mtu-discovery`、`disable_mtu_disco
 | `username` | `username` | 可選 string。 |
 | `password` | `password` | 可選 string；VLESS 按下文列出的優先順序取值。 |
 | `cipher` | `encryption` | 可選加密演算法；VLESS 的欄位優先順序見下文。 |
-| `plugin`, `plugin-opts`, `plugin_opts` | — | 不支援。任一欄位非空時，honk 在釋出節點前略過該條目，對映型別的 options 也拒絕。 |
+| `plugin`, `plugin-opts`, `plugin_opts` | `plugin`, `plugin_opts` | `obfs-local`、`simple-obfs` 和 `obfs` 依 simple-obfs 匯入：`plugin` 原樣保留，`plugin-opts` 對映會以 `;` 串接成 `key=value`（如 `mode=tls;host=cdn.example`）。其他外掛名稱，或沒有外掛的選項，仍會在釋出節點前略過該條目。 |
 | `network` | `transport` 或封包網路 capability | Trojan/VMess/VLESS 用流傳輸，可取 `tcp`、`ws`、`grpc`、`xhttp`；AnyTLS 用封包網路 capability。 |
 | `tls` | `tls` | 可選 bool。Trojan、AnyTLS、Hysteria2、TUIC 和 Juicity 預設啟用 TLS，明確關閉會被拒絕。 |
 | `servername`、`server-name`、`sni` | `sni` | 空值或純空白名稱視為未指定；非空別名必須逐位元組一致。 |
@@ -422,7 +422,7 @@ Hysteria2、TUIC 和 Juicity 最多指定一個布林鍵：`disable_path_mtu_dis
 `tls.ech.enabled: true` 要求已啟用 TLS。`config` 接受字串或逐行陣列形式的單一 `ECH CONFIGS` PEM 區塊。省略或留空表示自動探索。
 靜態清單優先於 `query_server_name`。沒有靜態清單時，`tls.ech.query_server_name` 遵循 `ech=<domain>` 的規則。空白 PEM 區塊、標頭欄位、多個區塊、尾隨資料、非空的 `config_path`、未知的啟用選項或無效的查詢名稱只會使該項目遭拒。
 
-SIP008 和 sing-box 正文可以是 JSON，也可以是等價的 YAML。SIP008 的 `{"servers":[...]}` 封裝和裸伺服器陣列會匯入 Shadowsocks 的 `server`、`server_port`、`method`、`password` 和 `remarks`。封裝裡的 `version` 必須是整數 `1` 或 `2`。空的外掛欄位不會導致拒絕；有效的外掛設定仍不受支援。
+SIP008 和 sing-box 正文可以是 JSON，也可以是等價的 YAML。SIP008 的 `{"servers":[...]}` 封裝和裸伺服器陣列會匯入 Shadowsocks 的 `server`、`server_port`、`method`、`password` 和 `remarks`。封裝裡的 `version` 必須是整數 `1` 或 `2`。空的外掛欄位不會導致拒絕；兩種格式裡 `plugin` 為 `obfs-local`、`simple-obfs` 或 `obfs` 的條目連同其 `plugin_opts` 一併匯入，並作用於 Shadowsocks 撥號，其他外掛名稱則略過該條目。
 
 sing-box 設定從 `outbounds` 匯入受支援的條目：
 
@@ -471,7 +471,7 @@ AnyTLS 記錄裡的 `network` 表示封包 capability，不是流傳輸方式。
 
 VLESS 記錄的 `packet-encoding`/`packet_encoding`/`packetencoding` 值為 `none` 或空時，選擇原生 UDP；值為 `xudp` 時選擇 Single XUDP。重複別名的值必須一致，明確空賦值也算。`udp`/`udp-relay` 單獨控制 packet permission。既沒有封包編碼也沒有 `udp: true` 時，記錄保持 UDP 關閉；只有 `udp: true` 時選擇 Single XUDP。記錄格式裡有效的 `mux` 和 UoT 宣告仍不受支援，honk 不會重新解釋它們。
 
-受支援的記錄把憑據、TLS/SNI、WebSocket/gRPC、REALITY 和已實作的協定選項對映到同一個節點模型。Quantumult X 的 `obfs=wss` 會把 `obfs-host` 同時用作 WebSocket Host 和預設 TLS SNI；明確 TLS 主機名優先。SSR、不支援的外掛、混淆和傳輸方式，honk 直接略過，不會當成別的協定匯入。
+受支援的記錄把憑據、TLS/SNI、WebSocket/gRPC、REALITY 和已實作的協定選項對映到同一個節點模型。Quantumult X 的 `obfs=wss` 會把 `obfs-host` 同時用作 WebSocket Host 和預設 TLS SNI；明確 TLS 主機名優先。SSR、simple-obfs 以外的外掛、不支援的混淆和傳輸方式，honk 直接略過，不會當成別的協定匯入。Shadowsocks 記錄的 `plugin`/`plugin-opts` 與分享連結使用同一組 simple-obfs 名稱。
 
 Surge 的 `server-cert-fingerprint-sha256` 對映到 honk 的葉憑證 pin，兩者都替代標準 X.509 驗證。`server-cert-verify-name`、用戶端憑證、`sni=off` 和 Shadow TLS 在 honk 裡表達不出來，honk 會拒絕，不會直接忽略，見 [Surge TLS 參考](https://manual.nssurge.com/policies/tls.html)。
 

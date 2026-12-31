@@ -259,14 +259,14 @@ fn test_ss_base64_userinfo() {
 fn test_ss_base64_userinfo_with_padding_and_plugin_suffix() {
     // Same but padded base64 and the `/?plugin=...` suffix form.
     let node = Node::from_share_link(
-        "ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388/?plugin=v2ray-plugin%3Btls#ss-pad",
+        "ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388/?plugin=obfs-local%3Bobfs%3Dtls#ss-pad",
     )
     .unwrap();
     let ss = node.shadowsocks().unwrap();
     assert_eq!(ss.encryption.as_deref(), Some("aes-256-gcm"));
     assert_eq!(ss.password.as_deref(), Some("pass"));
-    assert_eq!(ss.plugin.as_deref(), Some("v2ray-plugin"));
-    assert_eq!(ss.plugin_opts.as_deref(), Some("tls"));
+    assert_eq!(ss.plugin.as_deref(), Some("obfs-local"));
+    assert_eq!(ss.plugin_opts.as_deref(), Some("obfs=tls"));
 }
 
 #[test]
@@ -928,16 +928,16 @@ fn test_ss_legacy_padded_plugin_suffix() {
     let payload =
         base64::engine::general_purpose::STANDARD.encode("aes-256-gcm:plain@1.2.3.4:8388");
     let node = Node::from_share_link(&format!(
-        "ss://{payload}/?plugin=v2ray-plugin%3Btls&remark=query#name"
+        "ss://{payload}/?plugin=obfs-local%3Bobfs%3Dtls&remark=query#name"
     ))
     .unwrap();
     assert_eq!(
         node.shadowsocks().unwrap().plugin.as_deref(),
-        Some("v2ray-plugin")
+        Some("obfs-local")
     );
     assert_eq!(
         node.shadowsocks().unwrap().plugin_opts.as_deref(),
-        Some("tls")
+        Some("obfs=tls")
     );
     assert_eq!(node.name, "name");
 }
@@ -945,16 +945,18 @@ fn test_ss_legacy_padded_plugin_suffix() {
 #[test]
 fn test_ss_legacy_unpadded_plugin_delimiter() {
     let payload = b64("aes-256-gcm:abcdefghijklmnop@1.2.3.4:8388");
-    let node =
-        Node::from_share_link(&format!("ss://{payload}/?plugin=v2ray-plugin%3Btls#name")).unwrap();
+    let node = Node::from_share_link(&format!(
+        "ss://{payload}/?plugin=obfs-local%3Bobfs%3Dtls#name"
+    ))
+    .unwrap();
     assert_eq!(node.port, 8388);
     assert_eq!(
         node.shadowsocks().unwrap().plugin.as_deref(),
-        Some("v2ray-plugin")
+        Some("obfs-local")
     );
     assert_eq!(
         node.shadowsocks().unwrap().plugin_opts.as_deref(),
-        Some("tls")
+        Some("obfs=tls")
     );
     assert_eq!(node.name, "name");
 }

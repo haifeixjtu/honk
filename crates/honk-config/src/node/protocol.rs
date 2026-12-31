@@ -555,6 +555,41 @@ impl OutboundConfig {
                 fingerprint.push_str("|tls:0");
             }
         }
+        if let Self::Shadowsocks(config) = self {
+            // Identity follows the canonical obfs form, so the two SIP002
+            // spellings of one option set derive a single node ID.
+            match config.obfs_options() {
+                Ok(Some(options)) => {
+                    fingerprint.push_str("|obfs:");
+                    fingerprint.push_str(options.mode.as_str());
+                    if let Some(host) = &options.host {
+                        fingerprint.push_str("|obfs-host:");
+                        fingerprint.push_str(&identity_field(host));
+                    }
+                    if let Some(uri) = &options.uri {
+                        fingerprint.push_str("|obfs-uri:");
+                        fingerprint.push_str(&identity_field(uri));
+                    }
+                }
+                // A plugin-free node keeps the identity it had before plugins
+                // existed; options without a plugin select no wire change.
+                Ok(None) => {}
+                // Unusable options still need distinct IDs so validation points
+                // at one node instead of reporting a duplicate ID.
+                Err(_) => {
+                    for (prefix, value) in [
+                        ("|plugin:", config.plugin.as_deref()),
+                        ("|plugin-opts:", config.plugin_opts.as_deref()),
+                    ] {
+                        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty())
+                        {
+                            fingerprint.push_str(prefix);
+                            fingerprint.push_str(&identity_field(value));
+                        }
+                    }
+                }
+            }
+        }
         if let Some(options) = transport
             .filter(|transport| transport.is_xhttp())
             .and_then(|transport| transport.xhttp.as_ref())

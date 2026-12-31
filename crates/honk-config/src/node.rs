@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 mod draft;
 mod ech;
 mod headers;
+mod obfs;
 mod protocol;
 mod validation;
 mod vless;
@@ -18,6 +19,7 @@ pub use ech::{
     MAX_ECH_CONFIG_BASE64_LEN, decode_and_validate_ech_config_list, ech_discovery_name,
     has_selectable_ech_v13, normalize_ech_query_name, validate_ech_config_list,
 };
+pub use obfs::{ObfsMode, ObfsOptions, is_supported_obfs_plugin};
 pub use protocol::*;
 pub(crate) use validation::bind_node_collection;
 pub use validation::{MAX_CHAIN_HOPS, validate_node_collection, validate_partial_node_collection};

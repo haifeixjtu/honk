@@ -256,6 +256,12 @@ impl Node {
                 .check()
                 .map_err(|(field, message)| ValidationFailure::new(Some(field), message))?;
         }
+        if let Some(config) = self.shadowsocks() {
+            config
+                .obfs_options()
+                .map(|_| ())
+                .map_err(|(field, message)| ValidationFailure::new(Some(field), message))?;
+        }
         let Some(tls) = self.tls() else { return Ok(()) };
         tls.validate_alpn()?;
         if self.uses_tls() {

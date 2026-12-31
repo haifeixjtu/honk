@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use honk_config::node::Node;
-use honk_config::node::{NodeDraft, OutboundConfig, ShadowsocksConfig};
+use honk_config::node::{NodeDraft, OutboundConfig, ShadowsocksConfig, is_supported_obfs_plugin};
 use serde_yaml::{Mapping, Value};
 
 #[cfg(test)]
@@ -154,7 +154,9 @@ fn normalize_sip008(value: Value) -> NodeResult {
                 .ok_or("SIP008 server port must be an integer")?,
         ),
     };
-    if plugin.is_some() || opts.is_some() {
+    if !plugin.as_deref().is_some_and(is_supported_obfs_plugin)
+        && (plugin.is_some() || opts.is_some())
+    {
         return Err(EntryIssue::Admission("proxy plugins are unsupported"));
     }
     Ok(physical_draft(
@@ -164,6 +166,8 @@ fn normalize_sip008(value: Value) -> NodeResult {
         OutboundConfig::Shadowsocks(ShadowsocksConfig {
             password,
             encryption,
+            plugin,
+            plugin_opts: opts,
             ..Default::default()
         }),
     ))
@@ -670,6 +674,73 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn sip008_imports_obfs_plugins_and_skips_other_plugins() {
+        use honk_config::node::ObfsMode;
+
+        let nodes = parse_json_subscription(
+            json(
+                r#"{"version":1,"servers":[
+                  {"remarks":"obfs","server":"ss.example","server_port":8388,"method":"aes-256-gcm","password":"password","plugin":"obfs-local","plugin_opts":"obfs=tls;obfs-host=cdn.example"},
+                  {"remarks":"other","server":"other.example","server_port":8388,"method":"aes-256-gcm","password":"password","plugin":"v2ray-plugin","plugin_opts":"mode=websocket"},
+                  {"remarks":"plain","server":"plain.example","server_port":8388,"method":"aes-256-gcm","password":"password"}
+                ]}"#,
+            ),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            nodes
+                .iter()
+                .map(|node| node.name.as_str())
+                .collect::<Vec<_>>(),
+            ["obfs", "plain"]
+        );
+        let obfs = nodes[0].shadowsocks().unwrap();
+        assert_eq!(obfs.plugin.as_deref(), Some("obfs-local"));
+        assert_eq!(
+            obfs.plugin_opts.as_deref(),
+            Some("obfs=tls;obfs-host=cdn.example")
+        );
+        let options = obfs.obfs_options().unwrap().unwrap();
+        assert_eq!(options.mode, ObfsMode::Tls);
+        assert_eq!(options.host.as_deref(), Some("cdn.example"));
+    }
+
+    #[test]
+    fn sing_box_imports_obfs_plugins_and_skips_other_plugins() {
+        use honk_config::node::ObfsMode;
+
+        let nodes = parse_json_subscription(
+            json(
+                r#"{"outbounds":[
+                  {"type":"shadowsocks","tag":"obfs","server":"obfs.example","server_port":8388,"method":"aes-256-gcm","password":"password","plugin":"obfs","plugin_opts":"mode=http;host=mask.example"},
+                  {"type":"shadowsocks","tag":"other","server":"other.example","server_port":8388,"method":"aes-256-gcm","password":"password","plugin":"v2ray-plugin"},
+                  {"type":"shadowsocks","tag":"plain","server":"plain.example","server_port":8388,"method":"aes-256-gcm","password":"password"}
+                ]}"#,
+            ),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            nodes
+                .iter()
+                .map(|node| node.name.as_str())
+                .collect::<Vec<_>>(),
+            ["obfs", "plain"]
+        );
+        let obfs = nodes[0].shadowsocks().unwrap();
+        assert_eq!(obfs.plugin.as_deref(), Some("obfs"));
+        assert_eq!(
+            obfs.plugin_opts.as_deref(),
+            Some("mode=http;host=mask.example")
+        );
+        let options = obfs.obfs_options().unwrap().unwrap();
+        assert_eq!(options.mode, ObfsMode::Http);
+        assert_eq!(options.host.as_deref(), Some("mask.example"));
+    }
+
     const C09_SIP008_CREDENTIALS: &str = r#"{"servers":[
       {"remarks":"numeric","server":"sip.example","server_port":8388,"method":"aes-256-gcm","password":12345},
       {"remarks":"fractional","server":"fractional.example","server_port":8388,"method":"aes-256-gcm","password":1.25},

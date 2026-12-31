@@ -33,7 +33,7 @@ Node 模型包含下列字段。分享链接会从协议方案、userinfo、地�
 | `encryption` | string? | `null` | SS/VMess 加密方式或 VLESS Encryption 客户端字符串；Shadowsocks 省略时在拨号阶段回退到 `aes-128-gcm`。见 [Encryption](#encryption)。 |
 | `packet_encoding` | `VlessUdpEncoding` | VLESS 为 `auto` | VLESS 回退编码：`auto`、`native`、`xudp` 或 `uot-v2`；规范 URI 的 `packetEncoding=none` 映射为 `native`。 |
 | `multiplex` | `VlessMultiplex` | VLESS 为 `{"protocol":"off"}` | VLESS carrier 选择：`off`、`h2` 或 `xray`；形态见 [VLESS UDP 与多路复用](#vless-udp-and-multiplexing)。 |
-| `plugin` / `plugin_opts` | string? | `null` | SIP002 插件元数据；代理插件不受支持，订阅导入会拒绝非空值。 |
+| `plugin` / `plugin_opts` | string? | `null` | SIP003 `obfs-local`（simple-obfs）选择；选项与[分享链接 scheme](#分享链接-scheme)里的 `plugin` 查询参数相同。Clash、SIP008、sing-box 与客户端记录导入接受同一组名称，其它插件则跳过。 |
 | `transport` | string | `"tcp"` | 流传输：空值或 `tcp`、`ws`、`grpc`，或输入 `splithttp` 规范化成的 `xhttp`；见[流传输](#流传输)。 |
 | `tls` | bool | `false` | 流 TLS 标志；Trojan 与 AnyTLS 链接会开启它，规范 VLESS 链接保留历史上默认开启的行为。 |
 | `sni` | string? | `null` | TLS 服务端名称；非空的 `sni` 与 `peer` 必须一致，未被传输层使用的 `host` 作为回退值。 |
@@ -303,6 +303,7 @@ protocol|host|port|credential-fingerprint|dial-shape
 
 - `sni`、传输方式和 WebSocket/gRPC 形态；
 - Hysteria2 混淆、REALITY 参数和 `flow`；
+- 规范化后的 Shadowsocks obfs 模式、`obfs-host` 和 `obfs-uri`；
 - 有效的 VLESS TLS 安全配置、UDP 权限、回退编码和多路复用路径。
 
 明文 VLESS 与 TLS 使用不同身份。REALITY key 选择认证传输，不受冗余 TLS 标志影响。
@@ -1008,7 +1009,11 @@ XHTTP 以外，未知查询 key 会被忽略，因此拼错 key 名不会报错�
 
 明文 `method:password` userinfo 中的方法本身可以是 Base64，例如 `ss://YWVzLTEyOC1nY20=:password@host:port`。无法得到方法和密码的 userinfo 会整体作为密码，方法回退到 `aes-128-gcm`。
 
-honk 不运行 Shadowsocks 插件。`plugin=name;options`、`plugin-opts` 和 `plugin_opts` 只作为元数据保留；其他 scheme 出现这些 key 会被拒绝。
+honk 在 Shadowsocks TCP 上实现 SIP003 `obfs-local`（simple-obfs）的客户端侧。`obfs-local`、`simple-obfs` 和 `obfs` 指同一个插件；匹配名称时不区分大小写，并忽略首尾空白。选项可以紧跟名称内联，例如 `plugin=obfs-local;obfs=tls;obfs-host=example.com`，也可以写在单独的 `plugin-opts` 或 `plugin_opts` 里；两种写法同时出现会拒绝该节点。`obfs=` 和 `mode=` 选择 `http`（缺省）或 `tls`。`obfs-host=` 和 `host=` 设置伪 `Host` 头或 SNI，缺省取该节点的服务器地址。`obfs-uri=` 和 `uri=` 设置伪请求目标，缺省 `/`，与 `tls` 同时出现无效。
+
+未知的插件名、未知选项或格式错误的值会让校验失败，而不是按明文 Shadowsocks 拨号。只有 `plugin_opts` 而没有 `plugin` 时，仍只作为元数据保留，不改变线上行为。其他 scheme 出现这些 key 会被拒绝。
+
+obfs 只作用于 Shadowsocks 的 TCP 拨号。UDP 转发仍是原生 Shadowsocks UDP，不做混淆。
 
 SOCKS5 只在链接同时带有用户名和密码时提供用户名/密码认证，两者各不得超过 255 字节。
 

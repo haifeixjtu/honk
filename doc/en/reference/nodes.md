@@ -33,7 +33,7 @@ Flat structured input requires `name`, `protocol`, `address` and `port`, even wh
 | `encryption` | string? | `null` | SS/VMess cipher or VLESS Encryption client string; Shadowsocks falls back to `aes-128-gcm` at dial time when omitted. See [Encryption](#encryption). |
 | `packet_encoding` | `VlessUdpEncoding` | VLESS `auto` | VLESS fallback encoding: `auto`, `native`, `xudp` or `uot-v2`; the canonical URI `packetEncoding=none` maps to `native`. |
 | `multiplex` | `VlessMultiplex` | VLESS `{"protocol":"off"}` | VLESS carrier selection: `off`, `h2` or `xray`; shapes are under [VLESS UDP and multiplexing](#vless-udp-and-multiplexing). |
-| `plugin` / `plugin_opts` | string? | `null` | SIP002 plugin metadata; subscription import rejects a non-empty value because proxy plugins are unsupported. |
+| `plugin` / `plugin_opts` | string? | `null` | SIP003 `obfs-local` (simple-obfs) selection, with the same options as the `plugin` query under [Share-link schemes](#share-link-schemes). Clash, SIP008, sing-box and client-record import keep the same names and skip any other plugin. |
 | `transport` | string | `"tcp"` | Stream transport: empty or `tcp`, `ws`, `grpc`, or canonical `xhttp`, which input `splithttp` normalizes to; see [Stream transports](#stream-transports). |
 | `tls` | bool | `false` | Stream TLS flag; Trojan and AnyTLS links enable it, and canonical VLESS links keep the historical enabled default. |
 | `sni` | string? | `null` | TLS server name; non-empty `sni` and `peer` claims must agree, then an unconsumed `host` supplies the fallback. |
@@ -303,6 +303,7 @@ The credential fingerprint follows each handler's field precedence. The dial sha
 
 - `sni`, transport, and WebSocket/gRPC shape;
 - Hysteria2 obfuscation, REALITY parameters, and `flow`;
+- Shadowsocks obfs mode, `obfs-host` and `obfs-uri`, after canonicalization;
 - effective VLESS TLS posture, UDP permission, fallback encoding, and multiplex paths.
 
 Plaintext VLESS has a different identity from TLS. A REALITY key selects the authenticated transport regardless of a redundant TLS flag.
@@ -1022,7 +1023,11 @@ Outside XHTTP, unknown query keys are ignored, so a misspelled key produces no e
 
 In plain `method:password` userinfo the method may itself be Base64, such as `ss://YWVzLTEyOC1nY20=:password@host:port`. Userinfo that yields no method and password becomes the whole password, and the method falls back to `aes-128-gcm`.
 
-honk runs no Shadowsocks plugins. `plugin=name;options`, `plugin-opts` and `plugin_opts` are kept only as metadata, and other schemes reject these keys.
+honk runs the client side of the SIP003 `obfs-local` (simple-obfs) plugin for Shadowsocks TCP. `obfs-local`, `simple-obfs` and `obfs` name the same plugin; the name is compared case-insensitively, ignoring surrounding whitespace. Options may follow the name inline, as in `plugin=obfs-local;obfs=tls;obfs-host=example.com`, or arrive through a separate `plugin-opts` or `plugin_opts` value; supplying both rejects the node. `obfs=` and `mode=` select `http` (the default) or `tls`. `obfs-host=` and `host=` set the fake `Host` header or SNI, and default to the node's server host. `obfs-uri=` and `uri=` set the fake request target, default to `/`, and are invalid with `tls`.
+
+An unknown plugin name, an unknown option, or a malformed value fails validation instead of dialing the server as plain Shadowsocks. A `plugin_opts` value without a `plugin` stays inert metadata and changes no wire behavior. Other schemes reject these keys.
+
+Obfs covers the Shadowsocks TCP dial only. UDP forwarding keeps native Shadowsocks UDP framing without obfuscation.
 
 SOCKS5 offers username/password authentication only when the link has both; each must fit in 255 bytes.
 

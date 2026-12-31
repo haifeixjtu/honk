@@ -2,7 +2,8 @@
 
 use honk_config::node::{
     NodeDraft, OutboundConfig, StreamTransportOptions, VlessMultiplex, VlessUdpEncoding,
-    WireGuardConfig, parse_wireguard_addresses, parse_wireguard_allowed_ips,
+    WireGuardConfig, is_supported_obfs_plugin, parse_wireguard_addresses,
+    parse_wireguard_allowed_ips,
 };
 use honk_config::options::{
     OptionReader,
@@ -90,7 +91,10 @@ pub(super) fn normalize(value: Value) -> NodeResult {
                 "multiplex",
                 "sing-box Shadowsocks multiplex is unsupported",
             )?;
-            if plugin.is_some() || opts.is_some() {
+            if plugin.as_deref().is_some_and(is_supported_obfs_plugin) {
+                c.plugin = plugin;
+                c.plugin_opts = opts;
+            } else if plugin.is_some() || opts.is_some() {
                 errors.reject(At::Plugin, "proxy plugins are unsupported");
             }
         }

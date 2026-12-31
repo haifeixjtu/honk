@@ -33,7 +33,7 @@ Node 模型包含下列欄位。分享連結會從協定方案、userinfo、位�
 | `encryption` | string? | `null` | SS/VMess 加密方式或 VLESS Encryption 用戶端字串；Shadowsocks 省略時在撥號階段回退到 `aes-128-gcm`。見 [Encryption](#encryption)。 |
 | `packet_encoding` | `VlessUdpEncoding` | VLESS 為 `auto` | VLESS 回退編碼：`auto`、`native`、`xudp` 或 `uot-v2`；標準 URI 的 `packetEncoding=none` 對映為 `native`。 |
 | `multiplex` | `VlessMultiplex` | VLESS 為 `{"protocol":"off"}` | VLESS carrier 選擇：`off`、`h2` 或 `xray`；形態見 [VLESS UDP 與多路複用](#vless-udp-and-multiplexing)。 |
-| `plugin` / `plugin_opts` | string? | `null` | SIP002 外掛後設資料；代理外掛不受支援，訂閱匯入會拒絕非空值。 |
+| `plugin` / `plugin_opts` | string? | `null` | SIP003 `obfs-local`（simple-obfs）選擇；選項與[分享連結 scheme](#分享連結-scheme)裡的 `plugin` 查詢參數相同。Clash、SIP008、sing-box 與客戶端記錄匯入接受同一組名稱，其他外掛則略過。 |
 | `transport` | string | `"tcp"` | 流傳輸：空值或 `tcp`、`ws`、`grpc`，或輸入 `splithttp` 正規化成的 `xhttp`；見[流傳輸](#流傳輸)。 |
 | `tls` | bool | `false` | 流 TLS 旗標；Trojan 與 AnyTLS 連結會開啟它，標準 VLESS 連結保留歷史上預設開啟的行為。 |
 | `sni` | string? | `null` | TLS 伺服器端名稱；非空的 `sni` 與 `peer` 必須一致，未被傳輸層使用的 `host` 作為回退值。 |
@@ -303,6 +303,7 @@ protocol|host|port|credential-fingerprint|dial-shape
 
 - `sni`、傳輸方式和 WebSocket/gRPC 形態；
 - Hysteria2 混淆、REALITY 參數和 `flow`；
+- 正規化後的 Shadowsocks obfs 模式、`obfs-host` 和 `obfs-uri`；
 - 有效的 VLESS TLS 安全設定、UDP permission、回退編碼和多路複用路徑。
 
 明文 VLESS 與 TLS 使用不同身分。REALITY key 選擇認證傳輸，不受冗餘 TLS 旗標影響。
@@ -1007,7 +1008,11 @@ XHTTP 以外，未知查詢 key 會被忽略，因此拼錯 key 名不會報錯�
 
 明文 `method:password` userinfo 中的方法本身可以是 Base64，例如 `ss://YWVzLTEyOC1nY20=:password@host:port`。無法得到方法和密碼的 userinfo 會整體當成密碼，方法回退到 `aes-128-gcm`。
 
-honk 不執行 Shadowsocks 外掛。`plugin=name;options`、`plugin-opts` 和 `plugin_opts` 只當成後設資料保留；其他 scheme 出現這些 key 會被拒絕。
+honk 在 Shadowsocks TCP 上實作 SIP003 `obfs-local`（simple-obfs）的用戶端一側。`obfs-local`、`simple-obfs` 和 `obfs` 指同一個外掛；比對名稱時不區分大小寫，並忽略前後空白。選項可以緊接名稱內嵌，例如 `plugin=obfs-local;obfs=tls;obfs-host=example.com`，也可以寫在另外的 `plugin-opts` 或 `plugin_opts` 裡；兩種寫法同時出現會拒絕該節點。`obfs=` 和 `mode=` 選擇 `http`（預設）或 `tls`。`obfs-host=` 和 `host=` 設定偽 `Host` 標頭或 SNI，預設取該節點的伺服器位址。`obfs-uri=` 和 `uri=` 設定偽請求目標，預設 `/`，與 `tls` 同時出現無效。
+
+未知的外掛名稱、未知選項或格式錯誤的值會讓驗證失敗，而不是以明文 Shadowsocks 撥號。只有 `plugin_opts` 而沒有 `plugin` 時，仍只當成後設資料保留，不改變線上行為。其他 scheme 出現這些 key 會被拒絕。
+
+obfs 只作用於 Shadowsocks 的 TCP 撥號。UDP 轉送仍是原生 Shadowsocks UDP，不做混淆。
 
 SOCKS5 只在連結同時帶有使用者名稱和密碼時提供使用者名稱/密碼認證，兩者各不得超過 255 位元組。
 

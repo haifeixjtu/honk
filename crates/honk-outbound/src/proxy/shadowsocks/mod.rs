@@ -31,6 +31,7 @@ pub(super) use chain::SsExit;
 mod datagram;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod gro;
+mod obfs;
 mod stream;
 
 use crate::proxy::{PacketSend, PacketSlots, RecvUdpFuture, SendUdpFuture};
@@ -351,15 +352,36 @@ impl ShadowsocksHandler {
     /// Shared dial tail: run the cipher-family prologue on the connected
     /// server stream and return the inline codec stream (no relay task).
     async fn start_relay<T: stream::SsTransport>(
-        &self,
         method: &str,
         password: &str,
         server: T,
         header: Vec<u8>,
         target: SocketAddr,
         target_domain: Option<&str>,
+        obfs: Option<obfs::ObfsConfig>,
     ) -> anyhow::Result<ProxyStream> {
-        let stream = if is_2022_method(method) {
+        // A node without a plugin keeps the plain carrier type on the hot path.
+        let stream: Box<dyn AsyncReadWrite> = match obfs {
+            None => Box::new(Self::cipher_stream(method, password, server, header).await?),
+            Some(config) => {
+                let server = obfs::ObfsStream::new(server, config);
+                Box::new(Self::cipher_stream(method, password, server, header).await?)
+            }
+        };
+        crate::runtime::flow_observation::milestone(
+            crate::runtime::flow_observation::Milestone::TargetRequestSent,
+        );
+        Ok(ProxyStream::new(stream, target, target_domain))
+    }
+
+    /// Write the cipher-family request prologue and return the inline codec.
+    async fn cipher_stream<T: stream::SsTransport>(
+        method: &str,
+        password: &str,
+        server: T,
+        header: Vec<u8>,
+    ) -> anyhow::Result<stream::SsStream<T>> {
+        Ok(if is_2022_method(method) {
             let method_2022 = Ss2022Method::new(method, password)?;
             aead2022::dial_stream(server, method_2022, header).await?
         } else {
@@ -388,11 +410,7 @@ impl ShadowsocksHandler {
                 method: method.to_string(),
             };
             stream::SsStream::new_legacy(server, send_cipher, send_nonce, prologue)
-        };
-        crate::runtime::flow_observation::milestone(
-            crate::runtime::flow_observation::Milestone::TargetRequestSent,
-        );
-        Ok(ProxyStream::new(Box::new(stream), target, target_domain))
+        })
     }
 }
 
@@ -408,6 +426,7 @@ impl TcpOutbound for ShadowsocksHandler {
         let config = node.shadowsocks().unwrap();
         let method = config.encryption.as_deref().unwrap_or("aes-128-gcm");
         let password = config.password.as_deref().unwrap_or("");
+        let obfs = obfs::ObfsConfig::for_node(config, node.host(), node.port)?;
         // Validate the cipher/key material up front so dial fails fast.
         if is_2022_method(method) {
             Ss2022Method::new(method, password)?;
@@ -423,8 +442,16 @@ impl TcpOutbound for ShadowsocksHandler {
         crate::runtime::flow_observation::milestone(
             crate::runtime::flow_observation::Milestone::TransportReady,
         );
-        self.start_relay(method, password, server, header, target, target_domain)
-            .await
+        Self::start_relay(
+            method,
+            password,
+            server,
+            header,
+            target,
+            target_domain,
+            obfs,
+        )
+        .await
     }
 
     async fn dial_with_tcp(
@@ -438,12 +465,21 @@ impl TcpOutbound for ShadowsocksHandler {
         let config = node.shadowsocks().unwrap();
         let method = config.encryption.as_deref().unwrap_or("aes-128-gcm");
         let password = config.password.as_deref().unwrap_or("");
+        let obfs = obfs::ObfsConfig::for_node(config, node.host(), node.port)?;
         let header = addr::encode_address(target, target_domain)?;
         crate::runtime::flow_observation::milestone(
             crate::runtime::flow_observation::Milestone::TransportReady,
         );
-        self.start_relay(method, password, server, header, target, target_domain)
-            .await
+        Self::start_relay(
+            method,
+            password,
+            server,
+            header,
+            target,
+            target_domain,
+            obfs,
+        )
+        .await
     }
 
     async fn dial_over(
@@ -457,9 +493,18 @@ impl TcpOutbound for ShadowsocksHandler {
         let config = runtime.node.shadowsocks().unwrap();
         let method = config.encryption.as_deref().unwrap_or("aes-128-gcm");
         let password = config.password.as_deref().unwrap_or("");
+        let obfs = obfs::ObfsConfig::for_node(config, runtime.node.host(), runtime.node.port)?;
         let header = addr::encode_address(target, target_domain)?;
-        self.start_relay(method, password, carrier, header, target, target_domain)
-            .await
+        Self::start_relay(
+            method,
+            password,
+            carrier,
+            header,
+            target,
+            target_domain,
+            obfs,
+        )
+        .await
     }
 }
 
