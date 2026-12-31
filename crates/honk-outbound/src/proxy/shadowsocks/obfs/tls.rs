@@ -272,22 +272,24 @@ impl RecordReader {
         Pin::new(inner).poll_read(cx, out)
     }
 
-    /// Buffers at least one data byte, or reaches a clean end of stream.
+    /// Buffers every data record already on hand, or reaches a clean end of
+    /// stream.
     fn poll_fill<R: AsyncRead + Unpin>(
         &mut self,
         inner: &mut R,
         cx: &mut Context<'_>,
     ) -> Poll<io::Result<()>> {
         loop {
-            if self.pending_pos < self.pending.len() {
-                return Poll::Ready(Ok(()));
-            }
             if self.wire_pos > 0 {
                 self.wire.drain(..self.wire_pos);
                 self.wire_pos = 0;
             }
-            if self.parse_record()? {
-                continue;
+            // Drain every complete record the buffer holds before asking the
+            // carrier for more, so one `poll_read` hands up all the data this
+            // read made available instead of only its first data record.
+            while self.parse_record()? {}
+            if self.pending_pos < self.pending.len() {
+                return Poll::Ready(Ok(()));
             }
             let start = self.wire.len();
             self.wire.resize(start + READ_CHUNK, 0);
