@@ -192,11 +192,14 @@ mod tests {
     use super::{Contract, Marker, READINESS_FILE};
     use honk_config::Config;
 
+    /// The init script mints the token from `/proc/sys/kernel/random/uuid`.
+    const TOKEN: &str = "3f2a1b4c-5d6e-7f80-9a1b-2c3d4e5f6071";
+
     fn contract(directory: &std::path::Path, config: &[u8]) -> Contract {
         let hash = crate::configuration::digest(config);
-        std::fs::write(directory.join(READINESS_FILE), format!("token-1 {hash}\n")).unwrap();
+        std::fs::write(directory.join(READINESS_FILE), format!("{TOKEN} {hash}\n")).unwrap();
         Contract {
-            token: "token-1".into(),
+            token: TOKEN.into(),
             config_hash: hash,
             api_enabled: true,
             clash_api_secret_set: false,
@@ -219,13 +222,13 @@ mod tests {
             directory.path(),
         )
         .unwrap();
-        let path = directory.path().join("core-ready-token-1");
+        let path = directory.path().join(format!("core-ready-{TOKEN}"));
         marker.publish();
         let body = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             body,
             format!(
-                "pid={}\ntoken=token-1\nconfig_hash={}\napi_enabled=true\napi_listen=127.0.0.1:7788\nclash_api_secret_set=false\n",
+                "pid={}\ntoken={TOKEN}\nconfig_hash={}\napi_enabled=true\napi_listen=127.0.0.1:7788\nclash_api_secret_set=false\n",
                 std::process::id(),
                 crate::configuration::digest(b"global {}\n"),
             )
@@ -254,6 +257,11 @@ mod tests {
                 .contains("configuration changed after the service validated it"),
             "{error}"
         );
-        assert!(!directory.path().join("core-ready-token-1").exists());
+        assert!(
+            !directory
+                .path()
+                .join(format!("core-ready-{TOKEN}"))
+                .exists()
+        );
     }
 }
