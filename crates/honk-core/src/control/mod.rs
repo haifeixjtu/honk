@@ -468,7 +468,7 @@ impl ControlPlane {
     }
 
     /// Attach the procd readiness marker; `publish_phase` writes it at `Running`.
-    pub fn set_readiness(&mut self, readiness: std::sync::Arc<crate::readiness::Marker>) {
+    pub(crate) fn set_readiness(&mut self, readiness: std::sync::Arc<crate::readiness::Marker>) {
         self.readiness = Some(readiness);
     }
 

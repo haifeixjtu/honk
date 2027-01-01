@@ -32,9 +32,8 @@ pub(crate) struct Contract {
 impl Contract {
     /// `None` when the script did not ask for a marker.
     fn from_env() -> Option<Self> {
-        if std::env::var_os(TOKEN_ENV).is_none() {
-            return None;
-        }
+        // The script always exports a token; without one there is no contract.
+        std::env::var_os(TOKEN_ENV)?;
         let token = non_empty(TOKEN_ENV);
         let config_hash = non_empty(CONFIG_HASH_ENV);
         let api_enabled = flag(API_ENABLED_ENV);
