@@ -120,6 +120,7 @@ Levels carry fixed meanings, so the default `info` stays low-rate:
 | `reload` | Send `SIGHUP` to the process that holds the engine lock. See [`reload`](#reload). |
 | `mode` | Write the supplied string into `experimental.clash_api.default_mode` in a structured-format file. See [`mode`](#mode). |
 | `proxy` | Print the requested selection for a group and a node. See [`proxy`](#proxy). |
+| `config validate` | Parse and validate a dae source tree without starting the runtime. See [`config validate`](#config-validate). |
 | `config export` | Write the active configuration revision as one `.dae` file. See [`config export`](#config-export). |
 | `admin reset` | Delete the password-mode administrator from the state db. See [`admin reset`](#admin-reset). |
 | `delay` | Time a direct TCP dial to a node. See [`delay`](#delay). |
@@ -159,6 +160,20 @@ honk-core proxy <group> <node>
 Checks that the group and node names each exist, then prints the requested selection. It does not check membership.
 
 Nothing is written and no running engine is contacted.
+
+#### config validate
+
+```text
+honk-core config validate [--config PATH]
+```
+
+Loads the `-c` file tree, then admits it exactly as startup does, without opening the datapath, the state db or any listener. It prints one JSON object on stdout and exits 0 only for a valid configuration:
+
+```json
+{"diagnostics":[],"message":"configuration_valid","ok":true,"runtime":{"clash_api_listen":"","clash_api_secret_set":false,"lan_interfaces":["br-lan"],"native_api_enabled":true,"native_api_listen":"127.0.0.1:9527","nfqueue_enable":true}}
+```
+
+`runtime` carries the effective post-parse values, so a caller reads them instead of re-parsing the source. A rejection prints `"ok":false` with `message` `configuration_validation_failed`, lists the failing `diagnostics` (first the rejection, then the findings that led to it), and exits non-zero. It needs a file-mode store and a `.dae` entry.
 
 #### config export
 
