@@ -418,6 +418,8 @@ pub struct ControlPlane {
     native: Option<Arc<crate::observe::Observation>>,
     native_owner: Option<Arc<dyn crate::observe::Owner>>,
     subscriptions: Option<crate::subscription::SubscriptionSupervisorHandle>,
+    /// procd marker published once the startup epoch reaches `Running`.
+    readiness: Option<std::sync::Arc<crate::readiness::Marker>>,
     shutdown_requested: Arc<ShutdownIntent>,
     #[cfg(feature = "clash-api")]
     ui_download: Arc<tokio::sync::Mutex<Option<crate::clash_api::ui::UiDownloadTask>>>,
@@ -442,6 +444,12 @@ pub(in crate::control) use retirement_worker::spawn_retirement_worker;
 
 impl ControlPlane {
     pub(crate) fn publish_phase(&self, phase: EnginePhase) {
+        // The managed instance is ready only once the startup epoch is open.
+        if phase == EnginePhase::Running
+            && let Some(readiness) = &self.readiness
+        {
+            readiness.publish();
+        }
         if let Some(native) = &self.native
             && phase == EnginePhase::Running
         {
@@ -457,6 +465,11 @@ impl ControlPlane {
 
     pub(crate) fn datapath_health_handle(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.datapath_healthy)
+    }
+
+    /// Attach the procd readiness marker; `publish_phase` writes it at `Running`.
+    pub fn set_readiness(&mut self, readiness: std::sync::Arc<crate::readiness::Marker>) {
+        self.readiness = Some(readiness);
     }
 
     /// Install the startup mode snapshot before the flags writer starts.

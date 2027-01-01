@@ -328,6 +328,7 @@ impl ControlPlane {
             native: None,
             native_owner: None,
             subscriptions: None,
+            readiness: None,
             shutdown_requested: Arc::new(super::ShutdownIntent::default()),
             #[cfg(feature = "clash-api")]
             ui_download: Arc::new(tokio::sync::Mutex::new(None)),
