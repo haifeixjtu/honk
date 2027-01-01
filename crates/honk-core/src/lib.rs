@@ -49,6 +49,7 @@ mod native_flow_projection;
 pub(crate) mod netlink;
 pub(crate) mod observe;
 pub mod pool;
+pub(crate) mod readiness;
 pub mod relay;
 pub mod routing;
 pub mod sniffing;
@@ -322,6 +323,8 @@ pub enum AdminCommand {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum ConfigCommand {
+    /// Validate a dae source tree without starting the runtime
+    Validate,
     /// Write the active revision as one dae file, listener secrets included
     Export {
         /// New file to write; an existing one is refused
@@ -346,7 +349,7 @@ pub struct Cli {
     pub command: Option<ClashCommand>,
 
     /// Path to configuration file
-    #[arg(short, long, default_value = "/etc/honk/config.dae")]
+    #[arg(short, long, default_value = "/etc/honk/config.dae", global = true)]
     pub config: PathBuf,
 
     /// Append operational logs to this path, overriding `global.log_file`
@@ -395,11 +398,95 @@ pub enum ConfigStore {
     Db,
 }
 
+/// `config validate` reads the `-c` source tree and prints one JSON report on
+/// stdout; a rejected configuration exits non-zero so the caller can tell a
+/// broken file from a missing binary.
+fn validate_configuration(cli: &Cli) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        cli.store == ConfigStore::File,
+        "configuration validation requires file mode"
+    );
+    anyhow::ensure!(
+        cli.config
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("dae")),
+        "configuration file must use the .dae extension"
+    );
+    let report = configuration_validation_report(&cli.config);
+    println!("{report}");
+    anyhow::ensure!(
+        report["ok"].as_bool() == Some(true),
+        "configuration validation failed"
+    );
+    Ok(())
+}
+
+/// The service script parses `runtime` out of a valid report and reads the
+/// exit code only; every field name, its position in the object and the
+/// `dae` diagnostics stay stable for that caller.
+fn configuration_validation_report(path: &std::path::Path) -> serde_json::Value {
+    let mut diagnostics = Vec::new();
+    let loaded = load_operator_config(path.to_string_lossy().as_ref(), &mut diagnostics);
+    // A rejection is reported first, then the findings that led to it; the
+    // terminal copy `finish_attempt` appended would repeat that first entry.
+    let mut reported: Vec<&DetailedDiagnostic> = Vec::new();
+    match &loaded {
+        Ok(_) => reported.extend(diagnostics.iter()),
+        Err(error) => {
+            reported.push(error.diagnostic.as_ref());
+            reported.extend(diagnostics.iter().filter(|diagnostic| !diagnostic.terminal));
+        }
+    }
+    let reported: Vec<serde_json::Value> = reported.into_iter().map(report_diagnostic).collect();
+    match loaded {
+        Ok(config) => serde_json::json!({
+            "diagnostics": reported,
+            "message": "configuration_valid",
+            "ok": true,
+            "runtime": report_runtime(&config),
+        }),
+        Err(_) => serde_json::json!({
+            "diagnostics": reported,
+            "message": "configuration_validation_failed",
+            "ok": false,
+        }),
+    }
+}
+
+fn report_diagnostic(diagnostic: &DetailedDiagnostic) -> serde_json::Value {
+    serde_json::json!({
+        "code": diagnostic.code,
+        "column": diagnostic.byte_column,
+        "line": diagnostic.line,
+        "message": diagnostic.message,
+        "setting": diagnostic.setting.to_string(),
+    })
+}
+
+/// Effective post-parse runtime facts; the reader parses these instead of
+/// re-deriving them from the dae source it just handed to us.
+fn report_runtime(config: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "clash_api_listen": config.experimental.clash_api.external_controller.clone(),
+        "clash_api_secret_set": !config.experimental.clash_api.secret.is_empty(),
+        "lan_interfaces": config.global.lan_interface.clone(),
+        "native_api_enabled": config.experimental.native_api.enabled,
+        "native_api_listen": config.experimental.native_api.listen.clone(),
+        "nfqueue_enable": config.global.nfqueue_enable,
+    })
+}
+
 pub async fn handle_clash_command(cli: &Cli) -> anyhow::Result<()> {
     cli.validate_object_option()?;
     use std::time::Duration;
 
     let cmd = cli.command.as_ref().expect("subcommand required");
+    if let ClashCommand::Config {
+        action: ConfigCommand::Validate,
+    } = cmd
+    {
+        return validate_configuration(cli);
+    }
     let read_config = || -> anyhow::Result<Config> {
         anyhow::ensure!(
             cli.store == ConfigStore::File,
@@ -1411,6 +1498,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     // NFQUEUE only after the handoff so a transient busy result cannot turn
     // a healthy restart into a permanently degraded process.
     let nfqueue_unavailable = !packet_mode && prepare_nfqueue_startup(&mut config, mock_mode);
+    // The OpenWrt init script mints a token per start; the marker proves this
+    // process loaded the file the script validated before it reported ready.
+    let readiness = readiness::Marker::from_env(&cli.config, &config);
 
     if tc_mode {
         // QUIC socket headroom: the default 208 KiB rmem/wmem caps a
@@ -1453,6 +1543,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     if let Some(publisher) = process_polling {
         control_plane =
             control_plane.with_process_polling(control::PollBudgetBinding::Publisher(publisher))?;
+    }
+    if let Some(marker) = readiness {
+        control_plane.set_readiness(std::sync::Arc::new(marker));
     }
     let _dns_hooks = DaemonDnsHooks::install(control_plane.dns_service());
     if nfqueue_unavailable {
@@ -1814,9 +1907,10 @@ async fn finish_daemon_run(
 #[cfg(test)]
 mod startup_lifecycle_tests {
     use super::{
-        ClashCommand, Cli, RotatingLogFile, acquire_instance_lock, load_operator_config,
-        prepare_nfqueue_startup, prepare_runtime_data_dir, prepare_runtime_data_dir_with_fallback,
-        publish_instance_pid, running_instance_pid,
+        ClashCommand, Cli, RotatingLogFile, acquire_instance_lock, configuration_validation_report,
+        load_operator_config, prepare_nfqueue_startup, prepare_runtime_data_dir,
+        prepare_runtime_data_dir_with_fallback, publish_instance_pid, report_runtime,
+        running_instance_pid, validate_configuration,
     };
     use crate::logging::open_log_file;
     use clap::Parser;
@@ -2262,5 +2356,121 @@ mod startup_lifecycle_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    fn service_config(extra: &str) -> tempfile::NamedTempFile {
+        let file = tempfile::Builder::new().suffix(".dae").tempfile().unwrap();
+        std::fs::write(
+            file.path(),
+            format!(
+                "global {{\n    wan_interface: auto\n    lan_interface: br-lan\n    log_level: info\n    dial_mode: domain\n    nfqueue_enable: true\n}}\n\nnode {{\n    my_proxy: 'socks5://127.0.0.1:1080'\n}}\n\ngroup {{\n    proxy {{\n        filter: name('my_proxy')\n        policy: selector\n    }}\n}}\n\nrouting {{\n    fallback: proxy\n}}\n{extra}"
+            ),
+        )
+        .unwrap();
+        file
+    }
+
+    #[test]
+    fn validated_configuration_matches_the_service_report() {
+        let file = service_config(
+            "\nexperimental {\n    native_api {\n        enabled: true\n        listen: '127.0.0.1:9527'\n        allow_anonymous_loopback: true\n    }\n}\n",
+        );
+
+        assert_eq!(
+            configuration_validation_report(file.path()).to_string(),
+            concat!(
+                r#"{"diagnostics":[],"message":"configuration_valid","ok":true,"runtime":{"#,
+                r#""clash_api_listen":"","clash_api_secret_set":false,"lan_interfaces":["br-lan"],"#,
+                r#""native_api_enabled":true,"native_api_listen":"127.0.0.1:9527","nfqueue_enable":true}}"#,
+            )
+        );
+    }
+
+    #[test]
+    fn rejected_configuration_names_the_setting_and_exits_non_zero() {
+        let file = service_config("");
+        std::fs::write(
+            file.path(),
+            std::fs::read_to_string(file.path())
+                .unwrap()
+                .replace("fallback: proxy", "fallback: undeclared"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            configuration_validation_report(file.path()).to_string(),
+            concat!(
+                r#"{"diagnostics":[{"code":"unknown-routing-target","column":null,"line":null,"#,
+                r#""message":"routing target is not a declared group or builtin","setting":"routing.fallback"}],"#,
+                r#""message":"configuration_validation_failed","ok":false}"#,
+            )
+        );
+
+        let cli = Cli::try_parse_from([
+            "honk-core",
+            "config",
+            "validate",
+            "--config",
+            file.path().to_str().unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(
+            validate_configuration(&cli).unwrap_err().to_string(),
+            "configuration validation failed"
+        );
+    }
+
+    #[test]
+    fn config_validate_accepts_the_service_argument_order_and_default_path() {
+        let default = Cli::try_parse_from(["honk-core", "config", "validate"]).unwrap();
+        assert_eq!(
+            default.config,
+            std::path::PathBuf::from("/etc/honk/config.dae")
+        );
+
+        let explicit = Cli::try_parse_from([
+            "honk-core",
+            "config",
+            "validate",
+            "--config",
+            "/etc/honk/config.dae",
+        ])
+        .unwrap();
+        assert_eq!(
+            explicit.config,
+            std::path::PathBuf::from("/etc/honk/config.dae")
+        );
+        assert!(matches!(
+            explicit.command,
+            Some(ClashCommand::Config {
+                action: super::ConfigCommand::Validate
+            })
+        ));
+    }
+
+    #[test]
+    fn configuration_validation_reports_runtime_values_from_the_parsed_file() {
+        let file = service_config(
+            "\nexperimental {\n    clash_api {\n        external_controller: '0.0.0.0:9090'\n        secret: 'secretvalue'\n    }\n    native_api {\n        enabled: true\n        listen: '127.0.0.1:7788'\n        password_auth: true\n    }\n}\n",
+        );
+        std::fs::write(
+            file.path(),
+            std::fs::read_to_string(file.path())
+                .unwrap()
+                .replace("lan_interface: br-lan", "lan_interface: br-guest")
+                .replace("nfqueue_enable: true", "nfqueue_enable: false"),
+        )
+        .unwrap();
+
+        let mut diagnostics = Vec::new();
+        let config = load_operator_config(file.path().to_str().unwrap(), &mut diagnostics).unwrap();
+        assert_eq!(
+            report_runtime(&config).to_string(),
+            concat!(
+                r#"{"clash_api_listen":"0.0.0.0:9090","clash_api_secret_set":true,"#,
+                r#""lan_interfaces":["br-guest"],"native_api_enabled":true,"#,
+                r#""native_api_listen":"127.0.0.1:7788","nfqueue_enable":false}"#,
+            )
+        );
     }
 }

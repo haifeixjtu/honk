@@ -120,6 +120,7 @@ honk-core --store db --data-dir /var/lib/honk
 | `reload` | 向持有引擎鎖的行程送出 `SIGHUP`。見 [`reload`](#reload)。 |
 | `mode` | 把引數字串寫進結構化格式檔案的 `experimental.clash_api.default_mode`。見 [`mode`](#mode)。 |
 | `proxy` | 列印按請求做出的群組和節點選擇。見 [`proxy`](#proxy)。 |
+| `config validate` | 不啟動執行時，只解析並校驗一份 dae 原始碼樹。見 [`config validate`](#config-validate)。 |
 | `config export` | 把設定資料庫目前的修訂版本寫成一份 `.dae` 檔案。見 [`config export`](#config-export)。 |
 | `admin reset` | 從狀態資料庫刪除密碼模式管理員。見 [`admin reset`](#admin-reset)。 |
 | `delay` | 測量到節點的直連 TCP 耗時。見 [`delay`](#delay)。 |
@@ -159,6 +160,20 @@ honk-core proxy <group> <node>
 檢查群組名稱和節點名稱都存在，然後列印按請求做出的選擇；不檢查節點是否屬於該群組。
 
 不寫任何內容，也不聯絡執行中的引擎。
+
+#### config validate
+
+```text
+honk-core config validate [--config PATH]
+```
+
+讀取 `-c` 指向的檔案樹，依啟動時同樣的准入規則校驗，但不開啟資料面、狀態庫與任何監聽器。它向 stdout 印出一個 JSON 物件，只有設定有效時才以 0 結束：
+
+```json
+{"diagnostics":[],"message":"configuration_valid","ok":true,"runtime":{"clash_api_listen":"","clash_api_secret_set":false,"lan_interfaces":["br-lan"],"native_api_enabled":true,"native_api_listen":"127.0.0.1:9527","nfqueue_enable":true}}
+```
+
+`runtime` 是解析後的有效值，呼叫方直接讀它，不必再解析原始碼。被拒絕時印出 `"ok":false`、`message` 為 `configuration_validation_failed`，並依「先拒絕原因、後相關發現」的順序列出 `diagnostics`，以非零碼結束。它要求 file 儲存模式與 `.dae` 入口檔案。
 
 #### config export
 
